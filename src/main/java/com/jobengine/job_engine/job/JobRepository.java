@@ -6,6 +6,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.data.domain.Pageable;
+import java.util.List;
 
 import java.time.Instant;
 import java.util.Collection;
@@ -22,4 +24,11 @@ public interface JobRepository extends JpaRepository<Job, UUID> {
                                 @Param("newStatus") JobStatus newStatus,
                                 @Param("allowedCurrent") Collection<JobStatus> allowedCurrent,
                                 @Param("now") Instant now);
+
+    @Query("SELECT j FROM Job j "
+            + "WHERE j.status = :status AND j.scheduledAt <= :now "
+            + "ORDER BY j.priority DESC, j.scheduledAt ASC")
+    List<Job> findEligible(@Param("status") JobStatus status,
+                           @Param("now") Instant now,
+                           Pageable pageable);
 }

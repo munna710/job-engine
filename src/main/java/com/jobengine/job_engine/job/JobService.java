@@ -74,4 +74,14 @@ public class JobService {
         }
         return latest;
     }
+
+    @Transactional
+    public boolean markQueued(UUID jobId) {
+        int updated = jobRepository.updateStatusIfCurrentIn(
+                jobId,
+                JobStatus.QUEUED,
+                List.of(JobStatus.PENDING),
+                Instant.now());
+        return updated == 1;
+    }
 }
