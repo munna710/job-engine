@@ -45,4 +45,9 @@ public class JobController {
                 .map(JobResponse::from)
                 .toList();
     }
+
+    @PostMapping("/{id}/cancel")
+    public JobResponse cancelJob(@PathVariable UUID id) {
+        return JobResponse.from(jobService.cancelJob(id));
+    }
 }

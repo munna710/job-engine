@@ -54,4 +54,24 @@ public class JobService {
                 : jobRepository.findByStatus(status, pageable);
         return result.getContent();
     }
+
+    @Transactional
+    public Job cancelJob(UUID id) {
+        Job existing = getJob(id); // throws 404 if missing
+        if (existing.getStatus() == JobStatus.CANCELLED) {
+            return existing; // already cancelled: idempotent
+        }
+
+        int updated = jobRepository.updateStatusIfCurrentIn(
+                id,
+                JobStatus.CANCELLED,
+                List.of(JobStatus.PENDING, JobStatus.QUEUED),
+                Instant.now());
+
+        Job latest = getJob(id);
+        if (updated == 0 && latest.getStatus() != JobStatus.CANCELLED) {
+            throw new JobNotCancellableException(id, latest.getStatus());
+        }
+        return latest;
+    }
 }
