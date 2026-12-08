@@ -31,4 +31,11 @@ public interface JobRepository extends JpaRepository<Job, UUID> {
     List<Job> findEligible(@Param("status") JobStatus status,
                            @Param("now") Instant now,
                            Pageable pageable);
+
+    @Query("SELECT j FROM Job j "
+            + "WHERE j.status = :status AND j.updatedAt < :cutoff "
+            + "ORDER BY j.updatedAt ASC")
+    List<Job> findStaleByStatus(@Param("status") JobStatus status,
+                                @Param("cutoff") Instant cutoff,
+                                Pageable pageable);
 }

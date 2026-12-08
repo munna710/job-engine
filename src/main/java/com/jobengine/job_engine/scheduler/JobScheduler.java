@@ -4,6 +4,7 @@ import com.jobengine.job_engine.job.Job;
 import com.jobengine.job_engine.job.JobRepository;
 import com.jobengine.job_engine.job.JobService;
 import com.jobengine.job_engine.job.JobStatus;
+import com.jobengine.job_engine.queue.RedisJobQueue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -21,13 +22,16 @@ public class JobScheduler {
 
     private final JobRepository jobRepository;
     private final JobService jobService;
+    private final RedisJobQueue jobQueue;
     private final int batchSize;
 
     public JobScheduler(JobRepository jobRepository,
                         JobService jobService,
+                        RedisJobQueue jobQueue,
                         @Value("${jobengine.scheduler.batch-size:10}") int batchSize) {
         this.jobRepository = jobRepository;
         this.jobService = jobService;
+        this.jobQueue = jobQueue;
         this.batchSize = batchSize;
     }
 
@@ -42,12 +46,17 @@ public class JobScheduler {
 
         log.info("Found {} eligible job(s)", eligible.size());
         for (Job job : eligible) {
-            boolean claimed = jobService.markQueued(job.getId());
-            if (claimed) {
-                log.info("Queued job id={} type={} priority={}",
-                        job.getId(), job.getJobType(), job.getPriority());
-            } else {
+            if (!jobService.markQueued(job.getId())) {
                 log.info("Skipped job id={}: already taken or cancelled", job.getId());
+                continue;
+            }
+            try {
+                jobQueue.enqueue(job);
+                log.info("Enqueued job id={} type={} priority={}",
+                        job.getId(), job.getJobType(), job.getPriority());
+            } catch (RuntimeException ex) {
+                log.error("Could not enqueue job id={}; reverting to PENDING", job.getId(), ex);
+                jobService.markPending(job.getId());
             }
         }
     }
