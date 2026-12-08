@@ -24,11 +24,16 @@ public class JobService {
 
 
     private final JobRepository jobRepository;
+    private final JobExecutionRepository jobExecutionRepository;
     private final RedisJobQueue jobQueue;
     private final BackoffPolicy backoffPolicy;
 
-    public JobService(JobRepository jobRepository, RedisJobQueue jobQueue, BackoffPolicy backoffPolicy) {
+    public JobService(JobRepository jobRepository,
+                      JobExecutionRepository jobExecutionRepository,
+                      RedisJobQueue jobQueue,
+                      BackoffPolicy backoffPolicy) {
         this.jobRepository = jobRepository;
+        this.jobExecutionRepository = jobExecutionRepository;
         this.jobQueue = jobQueue;
         this.backoffPolicy = backoffPolicy;
     }
@@ -155,27 +160,29 @@ public class JobService {
     }
 
     @Transactional
-    public Optional<Job> claimForExecution(UUID jobId) {
+    public Optional<Claim> claim(UUID jobId, String workerId) {
         int updated = jobRepository.updateStatusIfCurrentIn(
-                jobId,
-                JobStatus.RUNNING,
-                List.of(JobStatus.QUEUED),
-                Instant.now());
+                jobId, JobStatus.RUNNING, List.of(JobStatus.QUEUED), Instant.now());
         if (updated == 0) {
             return Optional.empty(); // cancelled, already taken, or a ghost ID
         }
-        return jobRepository.findById(jobId);
+        Job job = jobRepository.findById(jobId).orElseThrow(() -> new JobNotFoundException(jobId));
+        int attempt = (int) jobExecutionRepository.countByJobId(jobId) + 1;
+        jobExecutionRepository.save(new JobExecution(jobId, attempt, workerId));
+        return Optional.of(new Claim(job, attempt));
     }
 
     @Transactional
-    public boolean markCompleted(UUID jobId) {
-        return jobRepository.updateStatusIfCurrentIn(
-                jobId, JobStatus.COMPLETED, List.of(JobStatus.RUNNING), Instant.now()) == 1;
+    public boolean markCompleted(UUID jobId, int attempt) {
+        Instant now = Instant.now();
+        boolean updated = jobRepository.updateStatusIfCurrentIn(
+                jobId, JobStatus.COMPLETED, List.of(JobStatus.RUNNING), now) == 1;
+        jobExecutionRepository.finish(jobId, attempt, "SUCCESS", null, now);
+        return updated;
     }
 
-    // Temporary: Phase 7 replaces this with retries and exponential backoff.
     @Transactional
-    public FailureResult recordFailure(Job job, String error, boolean retryable) {
+    public FailureResult recordFailure(Job job, int attempt, String error, boolean retryable) {
         Instant now = Instant.now();
         String shortError = truncate(error);
         boolean canRetry = retryable && job.getRetryCount() < job.getMaxRetries();
@@ -184,11 +191,30 @@ public class JobService {
             Instant nextRunAt = now.plus(backoffPolicy.delayForRetry(job.getRetryCount() + 1));
             jobRepository.scheduleRetry(job.getId(), JobStatus.PENDING, JobStatus.RUNNING,
                     nextRunAt, shortError, now);
+            jobExecutionRepository.finish(job.getId(), attempt, "RETRY", shortError, now);
             return new FailureResult(JobStatus.PENDING, nextRunAt);
         }
 
         jobRepository.markFailed(job.getId(), JobStatus.DEAD, JobStatus.RUNNING, shortError, now);
+        jobExecutionRepository.finish(job.getId(), attempt, "DEAD", shortError, now);
         return new FailureResult(JobStatus.DEAD, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<JobExecution> listExecutions(UUID jobId) {
+        getJob(jobId); // 404 if the job doesn't exist
+        return jobExecutionRepository.findByJobIdOrderByAttemptAsc(jobId);
+    }
+
+    @Transactional
+    public Job requeue(UUID jobId, int extraRetries) {
+        getJob(jobId); // 404 if missing
+        int updated = jobRepository.requeueDead(
+                jobId, JobStatus.PENDING, JobStatus.DEAD, Instant.now(), extraRetries);
+        if (updated == 0) {
+            throw new JobNotRequeueableException(jobId, getJob(jobId).getStatus());
+        }
+        return getJob(jobId);
     }
 
     private static String truncate(String text) {

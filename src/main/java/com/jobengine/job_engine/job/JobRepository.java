@@ -74,4 +74,14 @@ public interface JobRepository extends JpaRepository<Job, UUID> {
                    @Param("expected") JobStatus expected,
                    @Param("error") String error,
                    @Param("now") Instant now);
+
+    @Modifying(clearAutomatically = true)
+    @Query("UPDATE Job j SET j.status = :newStatus, j.scheduledAt = :now, "
+            + "j.maxRetries = j.retryCount + :extra, j.updatedAt = :now "
+            + "WHERE j.id = :id AND j.status = :expected")
+    int requeueDead(@Param("id") UUID id,
+                    @Param("newStatus") JobStatus newStatus,
+                    @Param("expected") JobStatus expected,
+                    @Param("now") Instant now,
+                    @Param("extra") int extra);
 }

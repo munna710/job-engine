@@ -1,9 +1,6 @@
 package com.jobengine.job_engine.common;
 
-import com.jobengine.job_engine.job.IdempotencyKeyConflictException;
-import com.jobengine.job_engine.job.InvalidIdempotencyKeyException;
-import com.jobengine.job_engine.job.JobNotCancellableException;
-import com.jobengine.job_engine.job.JobNotFoundException;
+import com.jobengine.job_engine.job.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -61,5 +58,10 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(InvalidIdempotencyKeyException.class)
     public ProblemDetail handleInvalidIdempotencyKey(InvalidIdempotencyKeyException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    @ExceptionHandler(JobNotRequeueableException.class)
+    public ProblemDetail handleNotRequeueable(JobNotRequeueableException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
     }
 }

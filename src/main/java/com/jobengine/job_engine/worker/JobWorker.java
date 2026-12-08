@@ -1,9 +1,6 @@
 package com.jobengine.job_engine.worker;
 
-import com.jobengine.job_engine.job.FailureResult;
-import com.jobengine.job_engine.job.Job;
-import com.jobengine.job_engine.job.JobService;
-import com.jobengine.job_engine.job.JobStatus;
+import com.jobengine.job_engine.job.*;
 import com.jobengine.job_engine.queue.RedisJobQueue;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
@@ -41,6 +38,7 @@ public class JobWorker {
     private final Map<String, JobHandler> handlers;
     private final ExecutorService executor;
     private final Semaphore freeThreads;
+    private final String workerId = "worker-" + UUID.randomUUID().toString().substring(0, 8);
 
     public JobWorker(JobService jobService,
                      RedisJobQueue jobQueue,
@@ -86,14 +84,14 @@ public class JobWorker {
     }
 
     private void process(UUID jobId) {
-        Optional<Job> claimed = jobService.claimForExecution(jobId);
+        Optional<Claim> claimed = jobService.claim(jobId, workerId + "/" + Thread.currentThread().getName());
         if (claimed.isEmpty()) {
             log.info("Skipping job id={}: could not claim (cancelled, taken, or unknown)", jobId);
             return;
         }
 
-        Job job = claimed.get();
-        int attempt = job.getRetryCount() + 1;
+        Job job = claimed.get().job();
+        int attempt = claimed.get().attempt();
         Duration waited = Duration.between(job.getScheduledAt(), Instant.now());
         meterRegistry.timer("jobengine.job.wait", "type", job.getJobType()).record(waited);
 
@@ -107,20 +105,20 @@ public class JobWorker {
                 throw new PermanentJobException("No handler for job type " + job.getJobType());
             }
             handler.handle(new JobContext(job.getId(), job.getPayload(), attempt));
-            jobService.markCompleted(job.getId());
+            jobService.markCompleted(job.getId(), attempt);
         } catch (Exception ex) {
             if (ex instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
             boolean retryable = !(ex instanceof PermanentJobException);
-            FailureResult result = jobService.recordFailure(job, describe(ex), retryable);
+            FailureResult result = jobService.recordFailure(job, attempt, describe(ex), retryable);
             if (result.status() == JobStatus.PENDING) {
                 outcome = "retry";
                 log.warn("Job id={} type={} attempt={} failed: {}. Retry scheduled for {}",
                         job.getId(), job.getJobType(), attempt, describe(ex), result.nextRunAt());
             } else {
                 outcome = "dead";
-                log.error("Job id={} type={} attempt={} failed permanently: {}. Moved to DEAD",
+                log.error("Job id={} type={} attempt={} moved to DEAD: {}",
                         job.getId(), job.getJobType(), attempt, describe(ex));
             }
         }
