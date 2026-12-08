@@ -14,8 +14,8 @@ public class SleepJobHandler implements JobHandler {
     }
 
     @Override
-    public void handle(String payload) throws InterruptedException {
-        Thread.sleep(parseMillis(payload));
+    public void handle(JobContext context) throws InterruptedException {
+        Thread.sleep(parseMillis(context.payload()));
     }
 
     private long parseMillis(String payload) {

@@ -1,7 +1,9 @@
 package com.jobengine.job_engine.worker;
 
+import com.jobengine.job_engine.job.FailureResult;
 import com.jobengine.job_engine.job.Job;
 import com.jobengine.job_engine.job.JobService;
+import com.jobengine.job_engine.job.JobStatus;
 import com.jobengine.job_engine.queue.RedisJobQueue;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
@@ -91,23 +93,36 @@ public class JobWorker {
         }
 
         Job job = claimed.get();
+        int attempt = job.getRetryCount() + 1;
         Duration waited = Duration.between(job.getScheduledAt(), Instant.now());
         meterRegistry.timer("jobengine.job.wait", "type", job.getJobType()).record(waited);
 
         long startNanos = System.nanoTime();
-        log.info("Started job id={} type={} priority={}", job.getId(), job.getJobType(), job.getPriority());
+        log.info("Started job id={} type={} attempt={} priority={}",
+                job.getId(), job.getJobType(), attempt, job.getPriority());
         String outcome = "success";
         try {
             JobHandler handler = handlers.get(job.getJobType());
             if (handler == null) {
-                throw new IllegalStateException("No handler for job type " + job.getJobType());
+                throw new PermanentJobException("No handler for job type " + job.getJobType());
             }
-            handler.handle(job.getPayload());
+            handler.handle(new JobContext(job.getId(), job.getPayload(), attempt));
             jobService.markCompleted(job.getId());
         } catch (Exception ex) {
-            outcome = "failure";
-            log.error("Job id={} type={} failed", job.getId(), job.getJobType(), ex);
-            jobService.markDead(job.getId());
+            if (ex instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            boolean retryable = !(ex instanceof PermanentJobException);
+            FailureResult result = jobService.recordFailure(job, describe(ex), retryable);
+            if (result.status() == JobStatus.PENDING) {
+                outcome = "retry";
+                log.warn("Job id={} type={} attempt={} failed: {}. Retry scheduled for {}",
+                        job.getId(), job.getJobType(), attempt, describe(ex), result.nextRunAt());
+            } else {
+                outcome = "dead";
+                log.error("Job id={} type={} attempt={} failed permanently: {}. Moved to DEAD",
+                        job.getId(), job.getJobType(), attempt, describe(ex));
+            }
         }
 
         Duration took = Duration.ofNanos(System.nanoTime() - startNanos);
@@ -115,6 +130,10 @@ public class JobWorker {
                 "type", job.getJobType(), "outcome", outcome).record(took);
         log.info("Finished job id={} type={} outcome={} in {} ms",
                 job.getId(), job.getJobType(), outcome, took.toMillis());
+    }
+
+    private static String describe(Exception ex) {
+        return ex.getClass().getSimpleName() + ": " + ex.getMessage();
     }
 
     @PreDestroy

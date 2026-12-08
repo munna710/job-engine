@@ -54,4 +54,24 @@ public interface JobRepository extends JpaRepository<Job, UUID> {
     List<Job> claimEligibleBatch(@Param("now") Instant now, @Param("batchSize") int batchSize);
 
     Optional<Job> findByIdempotencyKey(String idempotencyKey);
+
+    @Modifying(clearAutomatically = true)
+    @Query("UPDATE Job j SET j.status = :newStatus, j.retryCount = j.retryCount + 1, "
+            + "j.scheduledAt = :scheduledAt, j.lastError = :error, j.updatedAt = :now "
+            + "WHERE j.id = :id AND j.status = :expected")
+    int scheduleRetry(@Param("id") UUID id,
+                      @Param("newStatus") JobStatus newStatus,
+                      @Param("expected") JobStatus expected,
+                      @Param("scheduledAt") Instant scheduledAt,
+                      @Param("error") String error,
+                      @Param("now") Instant now);
+
+    @Modifying(clearAutomatically = true)
+    @Query("UPDATE Job j SET j.status = :newStatus, j.lastError = :error, j.updatedAt = :now "
+            + "WHERE j.id = :id AND j.status = :expected")
+    int markFailed(@Param("id") UUID id,
+                   @Param("newStatus") JobStatus newStatus,
+                   @Param("expected") JobStatus expected,
+                   @Param("error") String error,
+                   @Param("now") Instant now);
 }

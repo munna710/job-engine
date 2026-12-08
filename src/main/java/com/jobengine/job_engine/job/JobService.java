@@ -22,12 +22,15 @@ public class JobService {
 
     private static final Logger log = LoggerFactory.getLogger(JobService.class);
 
+
     private final JobRepository jobRepository;
     private final RedisJobQueue jobQueue;
+    private final BackoffPolicy backoffPolicy;
 
-    public JobService(JobRepository jobRepository, RedisJobQueue jobQueue) {
+    public JobService(JobRepository jobRepository, RedisJobQueue jobQueue, BackoffPolicy backoffPolicy) {
         this.jobRepository = jobRepository;
         this.jobQueue = jobQueue;
+        this.backoffPolicy = backoffPolicy;
     }
 
     @Transactional
@@ -172,9 +175,27 @@ public class JobService {
 
     // Temporary: Phase 7 replaces this with retries and exponential backoff.
     @Transactional
-    public boolean markDead(UUID jobId) {
-        return jobRepository.updateStatusIfCurrentIn(
-                jobId, JobStatus.DEAD, List.of(JobStatus.RUNNING), Instant.now()) == 1;
+    public FailureResult recordFailure(Job job, String error, boolean retryable) {
+        Instant now = Instant.now();
+        String shortError = truncate(error);
+        boolean canRetry = retryable && job.getRetryCount() < job.getMaxRetries();
+
+        if (canRetry) {
+            Instant nextRunAt = now.plus(backoffPolicy.delayForRetry(job.getRetryCount() + 1));
+            jobRepository.scheduleRetry(job.getId(), JobStatus.PENDING, JobStatus.RUNNING,
+                    nextRunAt, shortError, now);
+            return new FailureResult(JobStatus.PENDING, nextRunAt);
+        }
+
+        jobRepository.markFailed(job.getId(), JobStatus.DEAD, JobStatus.RUNNING, shortError, now);
+        return new FailureResult(JobStatus.DEAD, null);
+    }
+
+    private static String truncate(String text) {
+        if (text == null) {
+            return null;
+        }
+        return text.length() <= 1000 ? text : text.substring(0, 1000);
     }
 
     @Transactional
