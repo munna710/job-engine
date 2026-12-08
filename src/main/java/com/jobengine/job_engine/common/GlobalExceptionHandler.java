@@ -1,5 +1,7 @@
 package com.jobengine.job_engine.common;
 
+import com.jobengine.job_engine.job.IdempotencyKeyConflictException;
+import com.jobengine.job_engine.job.InvalidIdempotencyKeyException;
 import com.jobengine.job_engine.job.JobNotCancellableException;
 import com.jobengine.job_engine.job.JobNotFoundException;
 import org.springframework.http.HttpStatus;
@@ -49,5 +51,15 @@ public class GlobalExceptionHandler {
     public ProblemDetail handleUnreadableBody(HttpMessageNotReadableException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,
                 "Malformed JSON request body");
+    }
+
+    @ExceptionHandler(IdempotencyKeyConflictException.class)
+    public ProblemDetail handleIdempotencyConflict(IdempotencyKeyConflictException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
+    @ExceptionHandler(InvalidIdempotencyKeyException.class)
+    public ProblemDetail handleInvalidIdempotencyKey(InvalidIdempotencyKeyException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
     }
 }

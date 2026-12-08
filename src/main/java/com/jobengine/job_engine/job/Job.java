@@ -1,7 +1,5 @@
 package com.jobengine.job_engine.job;
 
-
-
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -45,6 +43,12 @@ public class Job {
     @Column(name = "max_retries", nullable = false)
     private int maxRetries;
 
+    @Column(name = "idempotency_key", length = 100, updatable = false)
+    private String idempotencyKey;
+
+    @Column(name = "last_error", columnDefinition = "TEXT")
+    private String lastError;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -56,11 +60,17 @@ public class Job {
     }
 
     public Job(String jobType, String payload, int priority, Instant scheduledAt, int maxRetries) {
+        this(jobType, payload, priority, scheduledAt, maxRetries, null);
+    }
+
+    public Job(String jobType, String payload, int priority, Instant scheduledAt,
+               int maxRetries, String idempotencyKey) {
         this.jobType = jobType;
         this.payload = payload;
         this.priority = priority;
         this.scheduledAt = scheduledAt;
         this.maxRetries = maxRetries;
+        this.idempotencyKey = idempotencyKey;
         this.status = JobStatus.PENDING;
         this.retryCount = 0;
         Instant now = Instant.now();
@@ -81,6 +91,8 @@ public class Job {
     public Instant getScheduledAt() { return scheduledAt; }
     public int getRetryCount() { return retryCount; }
     public int getMaxRetries() { return maxRetries; }
+    public String getIdempotencyKey() { return idempotencyKey; }
+    public String getLastError() { return lastError; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
 }

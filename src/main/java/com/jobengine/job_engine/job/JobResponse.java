@@ -12,6 +12,7 @@ public record JobResponse(
         Instant scheduledAt,
         int retryCount,
         int maxRetries,
+        String lastError,
         Instant createdAt,
         Instant updatedAt
 ) {
@@ -25,6 +26,7 @@ public record JobResponse(
                 job.getScheduledAt(),
                 job.getRetryCount(),
                 job.getMaxRetries(),
+                job.getLastError(),
                 job.getCreatedAt(),
                 job.getUpdatedAt()
         );

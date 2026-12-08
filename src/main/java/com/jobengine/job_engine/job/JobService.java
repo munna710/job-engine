@@ -9,10 +9,12 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.dao.DataIntegrityViolationException;
+import java.util.Objects;
+import java.util.Optional;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -30,15 +32,53 @@ public class JobService {
 
     @Transactional
     public Job createJob(JobRequest request) {
+        return jobRepository.save(buildJob(request, null));
+    }
+
+    // Deliberately NOT @Transactional: the insert must commit (or fail) on its own,
+    // so we can catch a duplicate-key error and then read the winner's row.
+    public SubmissionResult submitJob(JobRequest request, String idempotencyKey) {
+        if (idempotencyKey == null) {
+            return new SubmissionResult(jobRepository.save(buildJob(request, null)), true);
+        }
+        if (idempotencyKey.isBlank() || idempotencyKey.length() > 100) {
+            throw new InvalidIdempotencyKeyException();
+        }
+
+        Optional<Job> existing = jobRepository.findByIdempotencyKey(idempotencyKey);
+        if (existing.isPresent()) {
+            return replay(existing.get(), request, idempotencyKey);
+        }
+
+        try {
+            Job saved = jobRepository.saveAndFlush(buildJob(request, idempotencyKey));
+            return new SubmissionResult(saved, true);
+        } catch (DataIntegrityViolationException ex) {
+            // Another request with the same key inserted first. Return its job.
+            Job winner = jobRepository.findByIdempotencyKey(idempotencyKey)
+                    .orElseThrow(() -> ex);
+            return replay(winner, request, idempotencyKey);
+        }
+    }
+
+    private SubmissionResult replay(Job existing, JobRequest request, String idempotencyKey) {
+        boolean sameRequest = Objects.equals(existing.getJobType(), request.jobType())
+                && Objects.equals(existing.getPayload(), request.payload());
+        if (!sameRequest) {
+            throw new IdempotencyKeyConflictException(idempotencyKey);
+        }
+        return new SubmissionResult(existing, false);
+    }
+
+    private Job buildJob(JobRequest request, String idempotencyKey) {
         int priority = request.priority() != null
                 ? request.priority() : JobRequest.DEFAULT_PRIORITY;
         int maxRetries = request.maxRetries() != null
                 ? request.maxRetries() : JobRequest.DEFAULT_MAX_RETRIES;
         Instant scheduledAt = request.scheduledAt() != null
                 ? request.scheduledAt() : Instant.now();
-
-        Job job = new Job(request.jobType(), request.payload(), priority, scheduledAt, maxRetries);
-        return jobRepository.save(job);
+        return new Job(request.jobType(), request.payload(), priority,
+                scheduledAt, maxRetries, idempotencyKey);
     }
 
     @Transactional(readOnly = true)

@@ -11,6 +11,7 @@ import java.util.List;
 
 import java.time.Instant;
 import java.util.Collection;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface JobRepository extends JpaRepository<Job, UUID> {
@@ -51,4 +52,6 @@ public interface JobRepository extends JpaRepository<Job, UUID> {
             RETURNING *
             """, nativeQuery = true)
     List<Job> claimEligibleBatch(@Param("now") Instant now, @Param("batchSize") int batchSize);
+
+    Optional<Job> findByIdempotencyKey(String idempotencyKey);
 }

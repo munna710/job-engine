@@ -9,12 +9,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -26,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -200,5 +196,45 @@ class JobClaimConcurrencyTest {
         Integer queued = jdbc.queryForObject(
                 "SELECT count(*) FROM jobs WHERE status = 'QUEUED'", Integer.class);
         assertThat(queued).isEqualTo(100);
+    }
+
+    @Test
+    void sameIdempotencyKey_fromManyThreads_createsExactlyOneJob() throws Exception {
+        JobRequest request = new JobRequest("SEND_EMAIL", "welcome", 5, null, 3);
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        CountDownLatch startTogether = new CountDownLatch(1);
+        List<Future<SubmissionResult>> futures = new ArrayList<>();
+        for (int t = 0; t < 8; t++) {
+            futures.add(pool.submit(() -> {
+                startTogether.await();
+                return jobService.submitJob(request, "order-42-welcome-email");
+            }));
+        }
+        startTogether.countDown();
+
+        Set<UUID> ids = new HashSet<>();
+        int created = 0;
+        for (Future<SubmissionResult> future : futures) {
+            SubmissionResult result = future.get(30, TimeUnit.SECONDS);
+            ids.add(result.job().getId());
+            if (result.created()) {
+                created++;
+            }
+        }
+        pool.shutdown();
+
+        assertThat(ids).hasSize(1);
+        assertThat(created).isEqualTo(1);
+        Integer rows = jdbc.queryForObject("SELECT count(*) FROM jobs", Integer.class);
+        assertThat(rows).isEqualTo(1);
+    }
+
+    @Test
+    void sameKeyWithDifferentPayload_isRejected() {
+        jobService.submitJob(new JobRequest("SEND_EMAIL", "welcome", 5, null, 3), "key-1");
+
+        assertThatThrownBy(() ->
+                jobService.submitJob(new JobRequest("SEND_EMAIL", "DIFFERENT", 5, null, 3), "key-1"))
+                .isInstanceOf(IdempotencyKeyConflictException.class);
     }
 }
