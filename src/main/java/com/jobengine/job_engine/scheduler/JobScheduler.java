@@ -8,6 +8,7 @@ import com.jobengine.job_engine.queue.RedisJobQueue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -16,6 +17,8 @@ import java.time.Instant;
 import java.util.List;
 
 @Component
+@ConditionalOnProperty(name = "jobengine.background.enabled", havingValue = "true", matchIfMissing = true)
+
 public class JobScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(JobScheduler.class);
