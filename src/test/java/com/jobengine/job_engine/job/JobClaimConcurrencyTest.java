@@ -149,4 +149,56 @@ class JobClaimConcurrencyTest {
         assertThat(duplicates.get()).isZero();
         assertThat(seen).containsExactlyInAnyOrderElementsOf(ids);
     }
+
+    @Test
+    void claimBatch_picksHighestPriorityJobsFirst() {
+        for (int priority = 1; priority <= 10; priority++) {
+            jobService.createJob(new JobRequest("SLEEP", "10", priority, null, 3));
+        }
+
+        List<Job> batch = jobService.claimBatchForQueueing(3);
+
+        assertThat(batch).extracting(Job::getPriority).containsExactlyInAnyOrder(10, 9, 8);
+        assertThat(batch).extracting(Job::getStatus).containsOnly(JobStatus.QUEUED);
+    }
+
+    @Test
+    void claimBatch_skipLocked_givesEachJobToExactlyOneScheduler() throws Exception {
+        for (int i = 0; i < 100; i++) {
+            jobService.createJob(new JobRequest("SLEEP", "10", 1 + (i % 10), null, 3));
+        }
+
+        Set<UUID> claimedIds = ConcurrentHashMap.newKeySet();
+        AtomicInteger duplicates = new AtomicInteger();
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        CountDownLatch startTogether = new CountDownLatch(1);
+        List<Future<?>> futures = new ArrayList<>();
+        for (int t = 0; t < 8; t++) {
+            futures.add(pool.submit(() -> {
+                startTogether.await();
+                while (true) {
+                    List<Job> batch = jobService.claimBatchForQueueing(5);
+                    if (batch.isEmpty()) {
+                        return null;
+                    }
+                    for (Job job : batch) {
+                        if (!claimedIds.add(job.getId())) {
+                            duplicates.incrementAndGet();
+                        }
+                    }
+                }
+            }));
+        }
+        startTogether.countDown();
+        for (Future<?> future : futures) {
+            future.get(30, TimeUnit.SECONDS);
+        }
+        pool.shutdown();
+
+        assertThat(duplicates.get()).isZero();
+        assertThat(claimedIds).hasSize(100);
+        Integer queued = jdbc.queryForObject(
+                "SELECT count(*) FROM jobs WHERE status = 'QUEUED'", Integer.class);
+        assertThat(queued).isEqualTo(100);
+    }
 }

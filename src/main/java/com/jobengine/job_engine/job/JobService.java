@@ -136,4 +136,9 @@ public class JobService {
         return jobRepository.updateStatusIfCurrentIn(
                 jobId, JobStatus.DEAD, List.of(JobStatus.RUNNING), Instant.now()) == 1;
     }
+
+    @Transactional
+    public List<Job> claimBatchForQueueing(int batchSize) {
+        return jobRepository.claimEligibleBatch(Instant.now(), batchSize);
+    }
 }

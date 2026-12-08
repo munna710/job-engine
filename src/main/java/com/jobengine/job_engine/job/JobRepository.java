@@ -38,4 +38,17 @@ public interface JobRepository extends JpaRepository<Job, UUID> {
     List<Job> findStaleByStatus(@Param("status") JobStatus status,
                                 @Param("cutoff") Instant cutoff,
                                 Pageable pageable);
+
+    @Query(value = """
+            UPDATE jobs
+               SET status = 'QUEUED', updated_at = :now
+             WHERE id IN (
+                   SELECT id FROM jobs
+                    WHERE status = 'PENDING' AND scheduled_at <= :now
+                    ORDER BY priority DESC, scheduled_at ASC
+                    LIMIT :batchSize
+                    FOR UPDATE SKIP LOCKED)
+            RETURNING *
+            """, nativeQuery = true)
+    List<Job> claimEligibleBatch(@Param("now") Instant now, @Param("batchSize") int batchSize);
 }
