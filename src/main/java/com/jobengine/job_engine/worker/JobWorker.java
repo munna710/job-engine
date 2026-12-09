@@ -38,18 +38,19 @@ public class JobWorker {
     private final Map<String, JobHandler> handlers;
     private final ExecutorService executor;
     private final Semaphore freeThreads;
-    private final String workerId = "worker-" + UUID.randomUUID().toString().substring(0, 8);
+    private final WorkerIdentity identity;
 
     public JobWorker(JobService jobService,
                      RedisJobQueue jobQueue,
                      MeterRegistry meterRegistry,
                      List<JobHandler> handlerList,
-                     @Value("${jobengine.worker.threads:4}") int threads) {
+                     @Value("${jobengine.worker.threads:4}") int threads, WorkerIdentity identity) {
         this.jobService = jobService;
         this.jobQueue = jobQueue;
         this.meterRegistry = meterRegistry;
         this.handlers = handlerList.stream()
                 .collect(Collectors.toMap(JobHandler::jobType, Function.identity()));
+        this.identity = identity;
 
         AtomicInteger threadNumber = new AtomicInteger();
         this.executor = Executors.newFixedThreadPool(threads,
@@ -84,7 +85,7 @@ public class JobWorker {
     }
 
     private void process(UUID jobId) {
-        Optional<Claim> claimed = jobService.claim(jobId, workerId + "/" + Thread.currentThread().getName());
+        Optional<Claim> claimed = jobService.claim(jobId, identity.id() + "/" + Thread.currentThread().getName());
         if (claimed.isEmpty()) {
             log.info("Skipping job id={}: could not claim (cancelled, taken, or unknown)", jobId);
             return;
