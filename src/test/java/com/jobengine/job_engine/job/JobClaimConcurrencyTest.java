@@ -92,7 +92,7 @@ class JobClaimConcurrencyTest {
             futures.add(pool.submit(() -> {
                 startTogether.await();
                 for (UUID id : ids) {
-                    if (jobService.claim(id, "test-worker").isPresent()) {
+                    if (jobService.claim(id, "test-worker", "test-thread").isPresent()) {
                         claimCounts.get(id).incrementAndGet();
                     }
                 }

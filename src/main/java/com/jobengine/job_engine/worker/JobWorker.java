@@ -85,7 +85,7 @@ public class JobWorker {
     }
 
     private void process(UUID jobId) {
-        Optional<Claim> claimed = jobService.claim(jobId, identity.id() + "/" + Thread.currentThread().getName());
+        Optional<Claim> claimed = jobService.claim(jobId, identity.id(), Thread.currentThread().getName());
         if (claimed.isEmpty()) {
             log.info("Skipping job id={}: could not claim (cancelled, taken, or unknown)", jobId);
             return;

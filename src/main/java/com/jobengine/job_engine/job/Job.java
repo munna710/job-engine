@@ -49,6 +49,15 @@ public class Job {
     @Column(name = "last_error", columnDefinition = "TEXT")
     private String lastError;
 
+    @Column(name = "lease_owner", length = 100)
+    private String leaseOwner;
+
+    @Column(name = "lease_expires_at")
+    private Instant leaseExpiresAt;
+
+    @Column(name = "current_attempt", nullable = false)
+    private int currentAttempt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -93,6 +102,9 @@ public class Job {
     public int getMaxRetries() { return maxRetries; }
     public String getIdempotencyKey() { return idempotencyKey; }
     public String getLastError() { return lastError; }
+    public String getLeaseOwner() { return leaseOwner; }
+    public Instant getLeaseExpiresAt() { return leaseExpiresAt; }
+    public int getCurrentAttempt() { return currentAttempt; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
 }

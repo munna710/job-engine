@@ -13,6 +13,9 @@ public record JobResponse(
         int retryCount,
         int maxRetries,
         String lastError,
+        String leaseOwner,
+        Instant leaseExpiresAt,
+        int currentAttempt,
         Instant createdAt,
         Instant updatedAt
 ) {
@@ -27,6 +30,9 @@ public record JobResponse(
                 job.getRetryCount(),
                 job.getMaxRetries(),
                 job.getLastError(),
+                job.getLeaseOwner(),
+                job.getLeaseExpiresAt(),
+                job.getCurrentAttempt(),
                 job.getCreatedAt(),
                 job.getUpdatedAt()
         );

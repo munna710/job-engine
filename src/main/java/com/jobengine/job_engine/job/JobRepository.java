@@ -14,13 +14,14 @@ import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 
+
 public interface JobRepository extends JpaRepository<Job, UUID> {
 
     Page<Job> findByStatus(JobStatus status, Pageable pageable);
 
     @Modifying(clearAutomatically = true)
-    @Query("UPDATE Job j SET j.status = :newStatus, j.updatedAt = :now "
-            + "WHERE j.id = :id AND j.status IN :allowedCurrent")
+    @Query("UPDATE Job j SET j.status = :newStatus, j.leaseOwner = null, j.leaseExpiresAt = null, "
+            + "j.updatedAt = :now WHERE j.id = :id AND j.status IN :allowedCurrent")
     int updateStatusIfCurrentIn(@Param("id") UUID id,
                                 @Param("newStatus") JobStatus newStatus,
                                 @Param("allowedCurrent") Collection<JobStatus> allowedCurrent,
@@ -57,24 +58,27 @@ public interface JobRepository extends JpaRepository<Job, UUID> {
 
     @Modifying(clearAutomatically = true)
     @Query("UPDATE Job j SET j.status = :newStatus, j.retryCount = j.retryCount + 1, "
-            + "j.scheduledAt = :scheduledAt, j.lastError = :error, j.updatedAt = :now "
-            + "WHERE j.id = :id AND j.status = :expected")
+            + "j.scheduledAt = :scheduledAt, j.lastError = :error, "
+            + "j.leaseOwner = null, j.leaseExpiresAt = null, j.updatedAt = :now "
+            + "WHERE j.id = :id AND j.status = :expected AND j.currentAttempt = :attempt")
     int scheduleRetry(@Param("id") UUID id,
                       @Param("newStatus") JobStatus newStatus,
                       @Param("expected") JobStatus expected,
+                      @Param("attempt") int attempt,
                       @Param("scheduledAt") Instant scheduledAt,
                       @Param("error") String error,
                       @Param("now") Instant now);
 
     @Modifying(clearAutomatically = true)
-    @Query("UPDATE Job j SET j.status = :newStatus, j.lastError = :error, j.updatedAt = :now "
-            + "WHERE j.id = :id AND j.status = :expected")
+    @Query("UPDATE Job j SET j.status = :newStatus, j.lastError = :error, "
+            + "j.leaseOwner = null, j.leaseExpiresAt = null, j.updatedAt = :now "
+            + "WHERE j.id = :id AND j.status = :expected AND j.currentAttempt = :attempt")
     int markFailed(@Param("id") UUID id,
                    @Param("newStatus") JobStatus newStatus,
                    @Param("expected") JobStatus expected,
+                   @Param("attempt") int attempt,
                    @Param("error") String error,
                    @Param("now") Instant now);
-
     @Modifying(clearAutomatically = true)
     @Query("UPDATE Job j SET j.status = :newStatus, j.scheduledAt = :now, "
             + "j.maxRetries = j.retryCount + :extra, j.updatedAt = :now "
@@ -84,4 +88,61 @@ public interface JobRepository extends JpaRepository<Job, UUID> {
                     @Param("expected") JobStatus expected,
                     @Param("now") Instant now,
                     @Param("extra") int extra);
+
+    @Modifying(clearAutomatically = true)
+    @Query("UPDATE Job j SET j.status = :newStatus, j.leaseOwner = :owner, j.leaseExpiresAt = :expiresAt, "
+            + "j.currentAttempt = :attempt, j.updatedAt = :now "
+            + "WHERE j.id = :id AND j.status = :expected")
+    int claimWithLease(@Param("id") UUID id,
+                       @Param("newStatus") JobStatus newStatus,
+                       @Param("expected") JobStatus expected,
+                       @Param("owner") String owner,
+                       @Param("expiresAt") Instant expiresAt,
+                       @Param("attempt") int attempt,
+                       @Param("now") Instant now);
+
+    @Modifying(clearAutomatically = true)
+    @Query("UPDATE Job j SET j.status = :newStatus, j.leaseOwner = null, j.leaseExpiresAt = null, "
+            + "j.updatedAt = :now "
+            + "WHERE j.id = :id AND j.status = :expected AND j.currentAttempt = :attempt")
+    int completeAttempt(@Param("id") UUID id,
+                        @Param("newStatus") JobStatus newStatus,
+                        @Param("expected") JobStatus expected,
+                        @Param("attempt") int attempt,
+                        @Param("now") Instant now);
+
+    @Modifying(clearAutomatically = true)
+    @Query("UPDATE Job j SET j.leaseExpiresAt = :expiresAt "
+            + "WHERE j.status = :running AND j.leaseOwner = :owner")
+    int renewLeases(@Param("owner") String owner,
+                    @Param("running") JobStatus running,
+                    @Param("expiresAt") Instant expiresAt);
+
+    @Query("SELECT j FROM Job j WHERE j.status = :status AND j.leaseExpiresAt < :now "
+            + "ORDER BY j.leaseExpiresAt ASC")
+    List<Job> findExpiredLeases(@Param("status") JobStatus status,
+                                @Param("now") Instant now,
+                                Pageable pageable);
+
+    @Modifying(clearAutomatically = true)
+    @Query("UPDATE Job j SET j.status = :newStatus, j.retryCount = j.retryCount + 1, "
+            + "j.scheduledAt = :scheduledAt, j.lastError = :error, "
+            + "j.leaseOwner = null, j.leaseExpiresAt = null, j.updatedAt = :now "
+            + "WHERE j.id = :id AND j.status = :expected AND j.leaseExpiresAt < :now")
+    int recoverForRetry(@Param("id") UUID id,
+                        @Param("newStatus") JobStatus newStatus,
+                        @Param("expected") JobStatus expected,
+                        @Param("scheduledAt") Instant scheduledAt,
+                        @Param("error") String error,
+                        @Param("now") Instant now);
+
+    @Modifying(clearAutomatically = true)
+    @Query("UPDATE Job j SET j.status = :newStatus, j.lastError = :error, "
+            + "j.leaseOwner = null, j.leaseExpiresAt = null, j.updatedAt = :now "
+            + "WHERE j.id = :id AND j.status = :expected AND j.leaseExpiresAt < :now")
+    int recoverAsDead(@Param("id") UUID id,
+                      @Param("newStatus") JobStatus newStatus,
+                      @Param("expected") JobStatus expected,
+                      @Param("error") String error,
+                      @Param("now") Instant now);
 }

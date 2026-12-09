@@ -1,5 +1,6 @@
 package com.jobengine.job_engine.worker;
 
+import com.jobengine.job_engine.job.JobService;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -18,13 +19,15 @@ public class WorkerRegistry {
     private final WorkerRegistryService service;
     private final WorkerIdentity identity;
     private final int threads;
+    private final JobService jobService;
 
     public WorkerRegistry(WorkerRegistryService service,
                           WorkerIdentity identity,
-                          @Value("${jobengine.worker.threads:4}") int threads) {
+                          @Value("${jobengine.worker.threads:4}") int threads, JobService jobService) {
         this.service = service;
         this.identity = identity;
         this.threads = threads;
+        this.jobService = jobService;
     }
 
     @PostConstruct
@@ -40,6 +43,7 @@ public class WorkerRegistry {
                 log.warn("Heartbeat found no active registration for {}; registering again", identity.id());
                 service.register(identity.id(), identity.host(), threads);
             }
+            jobService.renewLeases(identity.id());
         } catch (RuntimeException ex) {
             log.error("Heartbeat failed for worker {}", identity.id(), ex);
         }

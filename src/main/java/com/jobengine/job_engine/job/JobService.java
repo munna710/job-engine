@@ -10,8 +10,13 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.dao.DataIntegrityViolationException;
+
+
+import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
+import org.springframework.beans.factory.annotation.Value;
+
 
 import java.time.Instant;
 import java.util.List;
@@ -27,15 +32,17 @@ public class JobService {
     private final JobExecutionRepository jobExecutionRepository;
     private final RedisJobQueue jobQueue;
     private final BackoffPolicy backoffPolicy;
+    private final Duration leaseDuration;
 
     public JobService(JobRepository jobRepository,
                       JobExecutionRepository jobExecutionRepository,
                       RedisJobQueue jobQueue,
-                      BackoffPolicy backoffPolicy) {
+                      BackoffPolicy backoffPolicy, @Value("${jobengine.lease.duration-ms:30000}") long leaseMillis) {
         this.jobRepository = jobRepository;
         this.jobExecutionRepository = jobExecutionRepository;
         this.jobQueue = jobQueue;
         this.backoffPolicy = backoffPolicy;
+        this.leaseDuration = Duration.ofMillis(leaseMillis);
     }
 
     @Transactional
@@ -160,24 +167,30 @@ public class JobService {
     }
 
     @Transactional
-    public Optional<Claim> claim(UUID jobId, String workerId) {
-        int updated = jobRepository.updateStatusIfCurrentIn(
-                jobId, JobStatus.RUNNING, List.of(JobStatus.QUEUED), Instant.now());
+    public Optional<Claim> claim(UUID jobId, String workerId, String threadName) {
+        Instant now = Instant.now();
+        int attempt = (int) jobExecutionRepository.countByJobId(jobId) + 1;
+        int updated = jobRepository.claimWithLease(jobId, JobStatus.RUNNING, JobStatus.QUEUED,
+                workerId, now.plus(leaseDuration), attempt, now);
         if (updated == 0) {
             return Optional.empty(); // cancelled, already taken, or a ghost ID
         }
         Job job = jobRepository.findById(jobId).orElseThrow(() -> new JobNotFoundException(jobId));
-        int attempt = (int) jobExecutionRepository.countByJobId(jobId) + 1;
-        jobExecutionRepository.save(new JobExecution(jobId, attempt, workerId));
+        jobExecutionRepository.save(new JobExecution(jobId, attempt, workerId + "/" + threadName));
         return Optional.of(new Claim(job, attempt));
     }
 
     @Transactional
     public boolean markCompleted(UUID jobId, int attempt) {
         Instant now = Instant.now();
-        boolean updated = jobRepository.updateStatusIfCurrentIn(
-                jobId, JobStatus.COMPLETED, List.of(JobStatus.RUNNING), now) == 1;
-        jobExecutionRepository.finish(jobId, attempt, "SUCCESS", null, now);
+        boolean updated = jobRepository.completeAttempt(
+                jobId, JobStatus.COMPLETED, JobStatus.RUNNING, attempt, now) == 1;
+        if (updated) {
+            jobExecutionRepository.finish(jobId, attempt, "SUCCESS", null, now);
+        } else {
+            log.warn("Job {} attempt {} finished, but it no longer owns the job (lease lost); result ignored",
+                    jobId, attempt);
+        }
         return updated;
     }
 
@@ -189,15 +202,47 @@ public class JobService {
 
         if (canRetry) {
             Instant nextRunAt = now.plus(backoffPolicy.delayForRetry(job.getRetryCount() + 1));
-            jobRepository.scheduleRetry(job.getId(), JobStatus.PENDING, JobStatus.RUNNING,
-                    nextRunAt, shortError, now);
-            jobExecutionRepository.finish(job.getId(), attempt, "RETRY", shortError, now);
+            int updated = jobRepository.scheduleRetry(job.getId(), JobStatus.PENDING, JobStatus.RUNNING,
+                    attempt, nextRunAt, shortError, now);
+            if (updated == 1) {
+                jobExecutionRepository.finish(job.getId(), attempt, "RETRY", shortError, now);
+            }
             return new FailureResult(JobStatus.PENDING, nextRunAt);
         }
 
-        jobRepository.markFailed(job.getId(), JobStatus.DEAD, JobStatus.RUNNING, shortError, now);
-        jobExecutionRepository.finish(job.getId(), attempt, "DEAD", shortError, now);
+        int updated = jobRepository.markFailed(job.getId(), JobStatus.DEAD, JobStatus.RUNNING,
+                attempt, shortError, now);
+        if (updated == 1) {
+            jobExecutionRepository.finish(job.getId(), attempt, "DEAD", shortError, now);
+        }
         return new FailureResult(JobStatus.DEAD, null);
+    }
+
+    @Transactional
+    public int renewLeases(String workerId) {
+        return jobRepository.renewLeases(workerId, JobStatus.RUNNING, Instant.now().plus(leaseDuration));
+    }
+
+    /** Returns true if this call recovered the job (another sweeper may have beaten us to it). */
+    @Transactional
+    public boolean recoverAbandoned(Job job) {
+        Instant now = Instant.now();
+        String error = "Lease expired: worker " + job.getLeaseOwner() + " stopped renewing it";
+        boolean canRetry = job.getRetryCount() < job.getMaxRetries();
+
+        int updated;
+        if (canRetry) {
+            Instant nextRunAt = now.plus(backoffPolicy.delayForRetry(job.getRetryCount() + 1));
+            updated = jobRepository.recoverForRetry(
+                    job.getId(), JobStatus.PENDING, JobStatus.RUNNING, nextRunAt, error, now);
+        } else {
+            updated = jobRepository.recoverAsDead(
+                    job.getId(), JobStatus.DEAD, JobStatus.RUNNING, error, now);
+        }
+        if (updated == 1) {
+            jobExecutionRepository.finish(job.getId(), job.getCurrentAttempt(), "ABANDONED", error, now);
+        }
+        return updated == 1;
     }
 
     @Transactional(readOnly = true)
@@ -228,4 +273,6 @@ public class JobService {
     public List<Job> claimBatchForQueueing(int batchSize) {
         return jobRepository.claimEligibleBatch(Instant.now(), batchSize);
     }
+
+
 }
