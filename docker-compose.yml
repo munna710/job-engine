@@ -1,3 +1,22 @@
+x-app: &app
+  image: jobengine-app
+  build: .
+  profiles: ["cluster"]
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  mem_limit: 400m
+  stop_grace_period: 40s
+
+x-app-env: &app-env
+  SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/jobengine
+  SPRING_DATASOURCE_USERNAME: jobengine
+  SPRING_DATASOURCE_PASSWORD: jobengine
+  SPRING_DATA_REDIS_HOST: redis
+  JOBENGINE_WORKER_THREADS: "2"
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -26,6 +45,33 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  app1:
+    <<: *app
+    container_name: jobengine-app1
+    ports:
+      - "8081:8080"
+    environment:
+      <<: *app-env
+      JOBENGINE_WORKER_ID: worker-1
+
+  app2:
+    <<: *app
+    container_name: jobengine-app2
+    ports:
+      - "8082:8080"
+    environment:
+      <<: *app-env
+      JOBENGINE_WORKER_ID: worker-2
+
+  app3:
+    <<: *app
+    container_name: jobengine-app3
+    ports:
+      - "8083:8080"
+    environment:
+      <<: *app-env
+      JOBENGINE_WORKER_ID: worker-3
 
 volumes:
   postgres-data:
