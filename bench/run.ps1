@@ -3,13 +3,14 @@ param(
     [string]$Payload = "0",
     [int]$Concurrency = 16,
     [string]$Url = "http://localhost:8081",
-    [int]$TimeoutSeconds = 900
+    [int]$TimeoutSeconds = 900,
+    [double]$Rate = 0
 )
 
 docker exec jobengine-postgres psql -U jobengine -d jobengine -c "TRUNCATE TABLE jobs CASCADE;" | Out-Null
 docker exec jobengine-redis redis-cli DEL jobengine:queue:ready | Out-Null
 
-java .\bench\Benchmark.java --jobs $Jobs --concurrency $Concurrency --payload $Payload --url $Url
+java .\bench\Benchmark.java --jobs $Jobs --concurrency $Concurrency --payload $Payload --url $Url --rate $Rate
 
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 $done = 0

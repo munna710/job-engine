@@ -22,6 +22,7 @@ public class Benchmark {
         int concurrency = intArg(args, "--concurrency", 16);
         String payload = stringArg(args, "--payload", "0");
         String baseUrl = stringArg(args, "--url", "http://localhost:8081");
+        double rate = Double.parseDouble(stringArg(args, "--rate", "0"));
 
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
         String body = "{\"jobType\":\"SLEEP\",\"payload\":\"" + payload + "\",\"priority\":5}";
@@ -34,6 +35,12 @@ public class Benchmark {
         long start = System.nanoTime();
 
         for (int i = 0; i < jobs; i++) {
+            if (rate > 0) {
+                long waitNanos = start + (long) (i / rate * 1e9) - System.nanoTime();
+                if (waitNanos > 0) {
+                    Thread.sleep(waitNanos / 1_000_000, (int) (waitNanos % 1_000_000));
+                }
+            }
             futures.add(pool.submit(() -> {
                 HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/api/jobs"))
                         .header("Content-Type", "application/json")
