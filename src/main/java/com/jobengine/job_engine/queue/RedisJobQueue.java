@@ -50,4 +50,8 @@ public class RedisJobQueue {
         }
         return Optional.of(UUID.fromString(next.getValue()));
     }
+    public long depth() {
+        Long size = redis.opsForZSet().size(QUEUE_KEY);
+        return size == null ? 0 : size;
+    }
 }

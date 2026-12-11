@@ -13,14 +13,12 @@ import org.springframework.dao.DataIntegrityViolationException;
 
 
 import java.time.Duration;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
+
 import org.springframework.beans.factory.annotation.Value;
 
 
 import java.time.Instant;
-import java.util.List;
-import java.util.UUID;
 
 @Service
 public class JobService {
@@ -274,5 +272,16 @@ public class JobService {
         return jobRepository.claimEligibleBatch(Instant.now(), batchSize);
     }
 
+    @Transactional(readOnly = true)
+    public Map<JobStatus, Long> countByStatus() {
+        Map<JobStatus, Long> counts = new EnumMap<>(JobStatus.class);
+        for (JobStatus status : JobStatus.values()) {
+            counts.put(status, 0L); // statuses with no jobs still appear, as 0
+        }
+        for (StatusCount row : jobRepository.countGroupedByStatus()) {
+            counts.put(row.status(), row.count());
+        }
+        return counts;
+    }
 
 }

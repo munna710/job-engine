@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 public class WorkerRegistryService {
@@ -45,5 +46,10 @@ public class WorkerRegistryService {
                         "ACTIVE".equals(w.getStatus()) && w.getLastHeartbeatAt().isAfter(cutoff),
                         w.getStartedAt(), w.getLastHeartbeatAt()))
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<WorkerNode> findById(String id) {
+        return repository.findById(id);
     }
 }

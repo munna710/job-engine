@@ -145,4 +145,8 @@ public interface JobRepository extends JpaRepository<Job, UUID> {
                       @Param("expected") JobStatus expected,
                       @Param("error") String error,
                       @Param("now") Instant now);
+
+    @Query("SELECT new com.jobengine.job_engine.job.StatusCount(j.status, COUNT(j)) "
+            + "FROM Job j GROUP BY j.status")
+    List<StatusCount> countGroupedByStatus();
 }
