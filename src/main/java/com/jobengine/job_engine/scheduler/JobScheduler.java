@@ -41,7 +41,7 @@ public class JobScheduler {
         for (Job job : claimed) {
             try {
                 jobQueue.enqueue(job);
-                log.info("Enqueued job id={} type={} priority={}",
+                log.debug("Enqueued job id={} type={} priority={}",
                         job.getId(), job.getJobType(), job.getPriority());
             } catch (RuntimeException ex) {
                 log.error("Could not enqueue job id={}; reverting to PENDING", job.getId(), ex);

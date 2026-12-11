@@ -6,6 +6,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -87,18 +88,27 @@ public class JobWorker {
     private void process(UUID jobId) {
         Optional<Claim> claimed = jobService.claim(jobId, identity.id(), Thread.currentThread().getName());
         if (claimed.isEmpty()) {
-            log.info("Skipping job id={}: could not claim (cancelled, taken, or unknown)", jobId);
+            log.debug("Skipping job {}: could not claim (cancelled, taken, or unknown)", jobId);
             return;
         }
 
         Job job = claimed.get().job();
         int attempt = claimed.get().attempt();
+
+        // The MDC values are attached to this thread until the block ends,
+        // then removed, because pool threads are reused for the next job.
+        try (MDC.MDCCloseable ignoredJob = MDC.putCloseable("jobId", job.getId().toString());
+             MDC.MDCCloseable ignoredAttempt = MDC.putCloseable("attempt", String.valueOf(attempt))) {
+            runClaimedJob(job, attempt);
+        }
+    }
+
+    private void runClaimedJob(Job job, int attempt) {
         Duration waited = Duration.between(job.getScheduledAt(), Instant.now());
         meterRegistry.timer("jobengine.job.wait", "type", job.getJobType()).record(waited);
 
         long startNanos = System.nanoTime();
-        log.info("Started job id={} type={} attempt={} priority={}",
-                job.getId(), job.getJobType(), attempt, job.getPriority());
+        log.debug("Started type={} priority={}", job.getJobType(), job.getPriority());
         String outcome = "success";
         try {
             JobHandler handler = handlers.get(job.getJobType());
@@ -115,20 +125,18 @@ public class JobWorker {
             FailureResult result = jobService.recordFailure(job, attempt, describe(ex), retryable);
             if (result.status() == JobStatus.PENDING) {
                 outcome = "retry";
-                log.warn("Job id={} type={} attempt={} failed: {}. Retry scheduled for {}",
-                        job.getId(), job.getJobType(), attempt, describe(ex), result.nextRunAt());
+                log.warn("Failed type={}: {}. Retry scheduled for {}",
+                        job.getJobType(), describe(ex), result.nextRunAt());
             } else {
                 outcome = "dead";
-                log.error("Job id={} type={} attempt={} moved to DEAD: {}",
-                        job.getId(), job.getJobType(), attempt, describe(ex));
+                log.error("Moved to DEAD type={}: {}", job.getJobType(), describe(ex));
             }
         }
 
         Duration took = Duration.ofNanos(System.nanoTime() - startNanos);
         meterRegistry.timer("jobengine.job.execution",
                 "type", job.getJobType(), "outcome", outcome).record(took);
-        log.info("Finished job id={} type={} outcome={} in {} ms",
-                job.getId(), job.getJobType(), outcome, took.toMillis());
+        log.debug("Finished type={} outcome={} in {} ms", job.getJobType(), outcome, took.toMillis());
     }
 
     private static String describe(Exception ex) {
