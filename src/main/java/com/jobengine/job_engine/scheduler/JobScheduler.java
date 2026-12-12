@@ -22,6 +22,7 @@ public class JobScheduler {
     private final RedisJobQueue jobQueue;
     private final int batchSize;
 
+
     public JobScheduler(JobService jobService,
                         RedisJobQueue jobQueue,
                         @Value("${jobengine.scheduler.batch-size:10}") int batchSize) {
@@ -38,14 +39,20 @@ public class JobScheduler {
         }
 
         log.info("Claimed {} job(s) for queueing", claimed.size());
-        for (Job job : claimed) {
+        for (int i = 0; i < claimed.size(); i++) {
+            Job job = claimed.get(i);
             try {
                 jobQueue.enqueue(job);
                 log.debug("Enqueued job id={} type={} priority={}",
                         job.getId(), job.getJobType(), job.getPriority());
             } catch (RuntimeException ex) {
-                log.error("Could not enqueue job id={}; reverting to PENDING", job.getId(), ex);
-                jobService.markPending(job.getId());
+                int remaining = claimed.size() - i;
+                log.warn("Could not enqueue job id={} ({}). Returning {} claimed job(s) to PENDING",
+                        job.getId(), ex.getMessage(), remaining);
+                for (Job notEnqueued : claimed.subList(i, claimed.size())) {
+                    jobService.markPending(notEnqueued.getId());
+                }
+                return;
             }
         }
     }

@@ -40,6 +40,7 @@ public class JobWorker {
     private final ExecutorService executor;
     private final Semaphore freeThreads;
     private final WorkerIdentity identity;
+    private volatile Instant lastQueueWarning = Instant.EPOCH;
 
     public JobWorker(JobService jobService,
                      RedisJobQueue jobQueue,
@@ -57,13 +58,22 @@ public class JobWorker {
         this.executor = Executors.newFixedThreadPool(threads,
                 runnable -> new Thread(runnable, "job-worker-" + threadNumber.incrementAndGet()));
         this.freeThreads = new Semaphore(threads);
+        meterRegistry.gauge("jobengine.worker.free.threads", freeThreads, Semaphore::availablePermits);
         log.info("Worker started with {} thread(s)", threads);
+
     }
 
     @Scheduled(fixedDelayString = "${jobengine.worker.poll-interval-ms:500}")
     public void pollAndDispatch() {
         while (freeThreads.tryAcquire()) {
-            Optional<UUID> next = jobQueue.dequeue();
+            Optional<UUID> next;
+            try {
+                next = jobQueue.dequeue();
+            } catch (RuntimeException ex) {
+                freeThreads.release(); // never keep a permit that was not used
+                warnQueueUnavailable(ex);
+                return;
+            }
             if (next.isEmpty()) {
                 freeThreads.release();
                 return;
@@ -82,6 +92,15 @@ public class JobWorker {
                 log.warn("Executor rejected job {} (shutting down?)", jobId);
                 return;
             }
+        }
+    }
+
+    /** Logs at most once every 30 seconds, so an outage does not flood the log. */
+    private void warnQueueUnavailable(RuntimeException ex) {
+        Instant now = Instant.now();
+        if (Duration.between(lastQueueWarning, now).toSeconds() >= 30) {
+            lastQueueWarning = now;
+            log.warn("Could not read from the job queue (is Redis down?): {}", ex.getMessage());
         }
     }
 
