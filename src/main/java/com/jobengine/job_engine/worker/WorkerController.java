@@ -3,9 +3,10 @@ package com.jobengine.job_engine.worker;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.List;
 
+@Tag(name = "Workers", description = "Registered workers and whether they are alive")
 @RestController
 @RequestMapping("/api/workers")
 public class WorkerController {

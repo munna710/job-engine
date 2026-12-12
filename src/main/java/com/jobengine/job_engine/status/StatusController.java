@@ -5,6 +5,7 @@ import com.jobengine.job_engine.job.JobStatus;
 import com.jobengine.job_engine.queue.RedisJobQueue;
 import com.jobengine.job_engine.worker.WorkerRegistryService;
 import com.jobengine.job_engine.worker.WorkerResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -12,6 +13,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 import java.util.Map;
 
+
+@Tag(name = "Status", description = "Queue depth, job counts per state and worker counts")
 @RestController
 @RequestMapping("/api/status")
 public class StatusController {
